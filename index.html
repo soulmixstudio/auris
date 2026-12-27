@@ -24,7 +24,8 @@ window.AURIS = {
   mac:       "https://github.com/soulmixstudio/auris/releases/latest/download/Auris-macOS.pkg",   // vaste link, nieuwste macOS-installer
   zip:       "",      // Drive-link naar Auris-1.1.0-Windows.zip (handmatige installatie, optioneel)
   bugEmail:  "support@soulmixstudio.nl",      // e-mailadres voor bugmeldingen (San, 27-12-2026)
-  bugForm:   ""       // optioneel: link naar een online formulier (bijv. Google Forms)
+  bugForm:   "",      // optioneel: link naar een online formulier (bijv. Google Forms)
+  feedbackApi: ""     // leeg = alleen "Open mailtje"; gevuld = knop "Verstuur" (POST JSON), bijv. "https://portaal.soulmixstudio.nl/api/meldingen/auris"
 };
 </script>
 <style>
@@ -88,7 +89,7 @@ h1, h2, h3, h4, .h2, .title .p, .top .prod { font-family: "Alice", Georgia, seri
 .btns .btn.primary[data-cfg="mac"]:hover { border-color: var(--licht); }
 .btn.ghost { border-color: var(--klei); }
 .btn.off { opacity: .5; pointer-events: none; }
-.btn.hide { display: none; }
+.btn.hide, p.hide { display: none; }
 .btn small { font-weight: 400; font-size: 15px; opacity: .85; }
 .btn.dl { padding: 8px 22px 8px 18px; gap: 12px; }
 .btn.dl span { display: flex; flex-direction: column; line-height: 1.3; text-align: left; }
@@ -1687,7 +1688,7 @@ body { overflow-x: clip; }
   <section class="doc">
     <div class="kicker">Feedback</div>
     <h1>Laat iets weten</h1>
-    <p class="lead">Vul in wat je weet, de rest mag leeg blijven. Daarna kopieer je de tekst (naar een mailtje of appje) of
+    <p class="lead" id="buglead">Vul in wat je weet, de rest mag leeg blijven. Daarna kopieer je de tekst (naar een mailtje of appje) of
     sla je hem op als bestandje. Een screenshot of filmpje stuur je er gewoon los bij.</p>
     <form class="bugform" id="bugform" onsubmit="return false">
       <label class="full">Wat is er aan de hand?<input name="Titel" placeholder="één zinnetje is genoeg"></label>
@@ -1705,14 +1706,19 @@ body { overflow-x: clip; }
       <label>Wat verwachtte je?<textarea name="Verwacht"></textarea></label>
       <label>Wat gebeurde er?<textarea name="Gebeurd"></textarea></label>
       <label class="full">Verder nog iets?<textarea name="Overig" placeholder="Ideeën, vragen…"></textarea></label>
+      <label>Naam (niet verplicht)<input name="Naam" maxlength="100" autocomplete="name"></label>
+      <label>E-mail (niet verplicht)<input name="E-mail" type="email" maxlength="200" autocomplete="email"></label>
+      <div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden"><label>Website<input name="website" tabindex="-1" autocomplete="off" value=""></label></div>
     </form>
     <div class="bugacts">
+      <button class="btn primary hide" id="bugsend" type="button" onclick="sendBug()">Verstuur</button>
       <a class="btn primary" id="bugmail">Open mailtje</a>
       <a class="btn ghost" id="bugformlink">Online formulier</a>
       <button class="btn ghost" id="bugcopy" onclick="copyBug()">Kopieer tekst</button>
-      <button class="btn ghost" onclick="saveBug()">Opslaan als .txt</button>
+      <button class="btn ghost" id="bugsave" onclick="saveBug()">Opslaan als .txt</button>
       <span id="bugmsg"></span>
     </div>
+    <p class="small muted hide" id="bugnote" style="margin-top:12px">Je melding gaat naar Soulmix Studio. Naam en e-mail zijn niet verplicht; vul ze in als je antwoord wilt.</p>
     <p class="small muted" id="bugaddr" style="margin-top:12px"></p>
     <div class="box tip" style="margin-top:22px"><span class="t">Tip</span><p>Hoe beter ik het kan nadoen, hoe sneller
     het opgelost is. <a href="#t-4">Hier</a> staat een voorbeeld.</p></div>
@@ -1737,6 +1743,13 @@ if (C.bugForm) { var f = document.getElementById("bugformlink"); f.href = C.bugF
 else document.getElementById("bugformlink").style.display = "none";
 if (C.bugEmail) document.getElementById("bugaddr").textContent = "Doet de knop niks? Kopieer de tekst en stuur hem naar " + C.bugEmail + ".";
 if (!C.bugEmail) { document.getElementById("bugmail").classList.add("hide"); document.getElementById("bugcopy").classList.replace("ghost", "primary"); }
+if (C.feedbackApi) {
+  // Verstuur aan: alleen die knop; "Open mailtje" verschijnt pas als versturen mislukt
+  ["bugmail", "bugcopy", "bugsave", "bugformlink"].forEach(function (id) { document.getElementById(id).classList.add("hide"); });
+  ["bugsend", "bugnote"].forEach(function (id) { document.getElementById(id).classList.remove("hide"); });
+  document.getElementById("bugaddr").textContent = "";
+  document.getElementById("buglead").textContent = "Vul in wat je weet, de rest mag leeg blijven, en klik op Verstuur. Een screenshot of filmpje stuur je los naar " + (C.bugEmail || "Soulmix Studio") + ".";
+}
 
 /* ---- mobiel: hoofdstukkeuze + tabellen scrollbaar ---- */
 document.querySelectorAll(".docview").forEach(function (dv) {
@@ -1794,9 +1807,10 @@ function search(inp, viewId) {
 }
 
 /* ---- bugformulier ---- */
-function bugText() {
+function bugText(skip) {
   var f = document.getElementById("bugform"), out = [];
   f.querySelectorAll("input, select, textarea").forEach(function (e) {
+    if (e.name === "website" || (skip && skip.indexOf(e.name) >= 0)) return;
     var v = (e.value || "").trim();
     if (e.tagName === "TEXTAREA") out.push("", e.name + ":", v || "-");
     else out.push(e.name + ": " + (v || "-"));
@@ -1819,6 +1833,55 @@ function saveBug() {
   var t = bugTitle() + "\r\n\r\n" + bugText().replace(/\n/g, "\r\n");
   var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([t], { type: "text/plain" }));
   a.download = "Auris bugrapport.txt"; a.click(); msg("Opgeslagen");
+}
+
+/* ---- versturen naar het portaal (C.feedbackApi) ---- */
+function newBugId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+}
+var bugId = newBugId();   // blijft gelijk bij opnieuw proberen
+var bugFieldMap = { titel: "Titel", naam: "Naam", email: "E-mail", versie: "Versie", formaat: "Formaat", systeem: "Systeem", daw: "DAW", soort: "Hoe erg", tekst: "Stappen" };
+function bugVal(n) { var e = document.querySelector('#bugform [name="' + n + '"]'); return e ? (e.value || "").trim() : ""; }
+function bugSay(t, keep) { var m = document.getElementById("bugmsg"); m.textContent = t; if (!keep) setTimeout(function () { if (m.textContent === t) m.textContent = ""; }, 6000); }
+function bugFocus(n) { var e = document.querySelector('#bugform [name="' + n + '"]'); if (e) { e.scrollIntoView({ block: "center" }); e.focus(); } }
+function bugFallback(t) {
+  bugSay(t, true);
+  if (C.bugEmail) document.getElementById("bugmail").classList.remove("hide");
+}
+function sendBug() {
+  var btn = document.getElementById("bugsend");
+  if (!bugVal("Titel")) { bugSay("Vul eerst in wat er aan de hand is."); bugFocus("Titel"); return; }
+  var cut = function (v, n) { return v.length > n ? v.slice(0, n) : v; };
+  var body = {
+    id: bugId,
+    soort: bugVal("Hoe erg") === "Idee" ? "wens" : "fout",
+    titel: cut(bugVal("Titel"), 200),
+    tekst: cut(bugText(["Titel", "Naam", "E-mail"]), 8000),
+    versie: cut(bugVal("Versie"), 100), formaat: cut(bugVal("Formaat"), 100),
+    systeem: cut(bugVal("Systeem"), 200), daw: cut(bugVal("DAW"), 200),
+    naam: cut(bugVal("Naam"), 100), email: cut(bugVal("E-mail"), 200),
+    website: bugVal("website")
+  };
+  btn.disabled = true; bugSay("Versturen…", true);
+  fetch(C.feedbackApi, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", body: JSON.stringify(body) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { s: r.status, j: j }; }); })
+    .then(function (a) {
+      btn.disabled = false;
+      if (a.s === 200 || a.s === 201) {
+        bugSay("Verstuurd. Je melding heeft nummer " + (a.j.nummer || "?") + ".", true);
+        document.getElementById("bugmail").classList.add("hide");
+        document.getElementById("bugform").reset();
+        bugId = newBugId();
+      } else if (a.s === 400) {
+        bugSay("Dit veld klopt nog niet. Pas het aan en klik opnieuw op Verstuur.", true);
+        bugFocus(bugFieldMap[a.j.veld] || "Titel");
+      } else if (a.s === 429) {
+        var m = parseInt(a.j.minuten, 10) || 0;
+        bugSay(m > 0 ? "Even te veel meldingen achter elkaar. Probeer het over " + m + (m === 1 ? " minuut" : " minuten") + " opnieuw." : "Even te veel meldingen achter elkaar. Probeer het straks opnieuw.", true);
+      } else bugFallback("Versturen lukte niet. Alles staat nog ingevuld: stuur het via Open mailtje.");
+    })
+    .catch(function () { btn.disabled = false; bugFallback("Geen verbinding met Soulmix Studio. Alles staat nog ingevuld: stuur het via Open mailtje."); });
 }
 
 /* ---- toegangscode (optioneel) ---- */
